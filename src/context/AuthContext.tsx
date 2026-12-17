@@ -330,6 +330,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [currentView, setCurrentView] = useState<string>('dashboard');
 
+  const syncStorageProfile = (profile: UserProfile | null) => {
+    localStorage.removeItem('codearena_access_token');
+    localStorage.removeItem('unisphere_access_token');
+    localStorage.removeItem('unisphere_sso_token');
+    if (profile) {
+      localStorage.setItem('unisphere_user_profile', JSON.stringify(profile));
+    } else {
+      localStorage.removeItem('unisphere_user_profile');
+    }
+  };
+
   useEffect(() => {
     if (user) {
       localStorage.setItem('unisphere_user_profile', JSON.stringify(user));
@@ -340,6 +351,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = (roleType: UserRole = 'FACULTY') => {
     const selected = PRESET_ROLES[roleType] || PRESET_ROLES.FACULTY;
+    syncStorageProfile(selected);
     setUser(selected);
     setCurrentView('dashboard');
   };
@@ -378,10 +390,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const switchRole = (roleType: UserRole) => {
     const selected = PRESET_ROLES[roleType] || PRESET_ROLES.FACULTY;
+    syncStorageProfile(selected);
     setUser(selected);
   };
 
   const logout = () => {
+    syncStorageProfile(null);
     setUser(null);
     setCurrentView('landing');
   };

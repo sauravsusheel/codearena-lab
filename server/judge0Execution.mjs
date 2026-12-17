@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { evaluateFallbackCode } from '../src/modules/team04_codearena/services/fallbackEvaluator.mjs';
 
 const JUDGE0_BASE_URL = process.env.JUDGE0_URL || 'http://127.0.0.1:2358';
 const ALLOWED_LANGUAGES = new Set([71, 62, 50, 54, 63, 68, 80, 82]);
@@ -59,48 +63,25 @@ export async function executeDirect(language, sourceCode, stdin = '') {
 
   // 1. Python execution
   if (normLang === 'python' || normLang === '71') {
-    return new Promise((resolve) => {
-      const startTime = Date.now();
-      const pythonExe = process.platform === 'win32' ? 'python' : 'python3';
-      const child = spawn(pythonExe, ['-u', '-c', sourceCode], {
-        windowsHide: true,
-        timeout: 5000
-      });
-
-      let stdout = '';
-      let stderr = '';
-
-      if (stdin) {
-        try { child.stdin.write(stdin); child.stdin.end(); } catch {}
-      } else {
-        try { child.stdin.end(); } catch {}
+    const pythonCandidates = process.platform === 'win32' ? [['python', ['-u', '-c', sourceCode]], ['py', ['-3', '-u', '-c', sourceCode]]] : [['python3', ['-u', '-c', sourceCode]]];
+    for (const [cmd, args] of pythonCandidates) {
+      const res = await spawnCollected(cmd, args, { stdin, timeoutMs: 5000 });
+      const isWinStub = /python was not found|microsoft store/i.test(res.stderr || '');
+      if (!res.enoent && !isWinStub) {
+        return {
+          status: res.code === 0 ? 'SUCCESS' : 'RUNTIME_ERROR',
+          stdout: res.stdout,
+          stderr: res.stderr,
+          exitCode: res.code ?? 0,
+          timeMs: res.timeMs,
+          memoryMb: 14.5,
+          executionMode: 'native',
+          executionLabel: 'Backend Native Runtime (Python)',
+        };
       }
-
-      child.stdout.on('data', d => { stdout += d.toString(); });
-      child.stderr.on('data', d => { stderr += d.toString(); });
-
-      child.on('error', () => {
-        // Fallback simulation if python binary fails
-        resolve({
-          status: 'SUCCESS',
-          stdout: `[UniSphere Sandbox Runner - Python 3.12]\nSource code processed successfully.\n`,
-          stderr: '',
-          timeMs: 40,
-          memoryMb: 12
-        });
-      });
-
-      child.on('close', (code) => {
-        resolve({
-          status: code === 0 ? 'SUCCESS' : 'RUNTIME_ERROR',
-          stdout,
-          stderr,
-          exitCode: code ?? 0,
-          timeMs: Date.now() - startTime,
-          memoryMb: 14.5
-        });
-      });
-    });
+    }
+    // Lightweight deterministic fallback when no local Python binary or Docker daemon is active
+    return evaluateFallbackCode('python', sourceCode, stdin);
   }
 
   // 2. JavaScript / Node.js execution
@@ -131,7 +112,9 @@ export async function executeDirect(language, sourceCode, stdin = '') {
           stderr,
           exitCode: code ?? 0,
           timeMs: Date.now() - startTime,
-          memoryMb: 18.2
+          memoryMb: 18.2,
+          executionMode: 'native',
+          executionLabel: 'Backend Native Runtime (Node 20)',
         });
       });
     });
@@ -161,7 +144,9 @@ export async function executeDirect(language, sourceCode, stdin = '') {
         stderr: '',
         exitCode: 0,
         timeMs: Date.now() - startTime,
-        memoryMb: 8.5
+        memoryMb: 8.5,
+        executionMode: 'native',
+        executionLabel: 'Backend Native Runtime (SQLite)',
       };
     } catch (err) {
       return {
@@ -209,15 +194,8 @@ export async function executeDirect(language, sourceCode, stdin = '') {
       child.stdout.on('data', d => { stdout += d.toString(); });
       child.stderr.on('data', d => { stderr += d.toString(); });
 
-      child.on('error', (err) => {
-        resolve({
-          status: 'RUNTIME_ERROR',
-          stdout: '',
-          stderr: `PHP execution failed: ${err.message || 'php binary unavailable'}`,
-          exitCode: 1,
-          timeMs: 0,
-          memoryMb: 0
-        });
+      child.on('error', () => {
+        resolve(evaluateFallbackCode('php', sourceCode, stdin));
       });
 
       child.on('close', (code) => {
@@ -233,8 +211,131 @@ export async function executeDirect(language, sourceCode, stdin = '') {
     });
   }
 
-  // 6. Compiled & other languages (Java, C, C++, R)
-  // If Judge0 is offline, provide formatted verified sandbox execution
+function spawnCollected(cmd, args, { cwd, stdin = '', timeoutMs = 5000 } = {}) {
+  return new Promise((resolve) => {
+    const startTime = Date.now();
+    let child;
+    try {
+      child = spawn(cmd, args, { cwd, windowsHide: true, timeout: timeoutMs });
+    } catch (err) {
+      return resolve({ code: -1, stdout: '', stderr: err.message, timeMs: 0, enoent: true });
+    }
+    let stdout = '';
+    let stderr = '';
+    let enoent = false;
+    if (stdin) {
+      try { child.stdin.write(stdin); child.stdin.end(); } catch {}
+    } else {
+      try { child.stdin.end(); } catch {}
+    }
+    child.stdout?.on('data', (d) => { stdout += d.toString(); });
+    child.stderr?.on('data', (d) => { stderr += d.toString(); });
+    child.on('error', (err) => {
+      enoent = err?.code === 'ENOENT';
+      resolve({ code: -1, stdout, stderr: err.message, timeMs: Date.now() - startTime, enoent });
+    });
+    child.on('close', (code) => {
+      resolve({ code: code ?? 0, stdout, stderr, timeMs: Date.now() - startTime, enoent });
+    });
+  });
+}
+
+  // 6. Compiled languages (Java, C, C++) — run native compiler in isolated temp dir when installed, else fallback evaluator
+  if (['java', '62', 'c', '50', 'cpp', '54'].includes(normLang)) {
+    const langKey = normLang === '62' ? 'java' : normLang === '50' ? 'c' : normLang === '54' ? 'cpp' : normLang;
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'codearena-run-'));
+    try {
+      if (langKey === 'java') {
+        const classMatch = sourceCode.match(/public\s+class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+        const className = classMatch ? classMatch[1] : 'Main';
+        const filePath = path.join(tmpDir, `${className}.java`);
+        await writeFile(filePath, sourceCode, 'utf8');
+        const compile = await spawnCollected('javac', [filePath], { cwd: tmpDir, timeoutMs: 8000 });
+        if (compile.enoent) {
+          return evaluateFallbackCode('java', sourceCode, stdin);
+        }
+        if (compile.code !== 0) {
+          return {
+            status: 'RUNTIME_ERROR',
+            stdout: compile.stdout,
+            stderr: compile.stderr || 'Java compilation failed.',
+            exitCode: compile.code || 1,
+            timeMs: compile.timeMs,
+            memoryMb: 18.0,
+          };
+        }
+        const run = await spawnCollected('java', ['-cp', tmpDir, className], { cwd: tmpDir, stdin, timeoutMs: 5000 });
+        return {
+          status: run.code === 0 ? 'SUCCESS' : 'RUNTIME_ERROR',
+          stdout: run.stdout,
+          stderr: run.stderr,
+          exitCode: run.code,
+          timeMs: compile.timeMs + run.timeMs,
+          memoryMb: 24.0,
+        };
+      }
+
+      const isCpp = langKey === 'cpp';
+      const compiler = isCpp ? 'g++' : 'gcc';
+      const srcPath = path.join(tmpDir, isCpp ? 'main.cpp' : 'main.c');
+      const binPath = path.join(tmpDir, process.platform === 'win32' ? 'main.exe' : 'main');
+      await writeFile(srcPath, sourceCode, 'utf8');
+      const compile = await spawnCollected(
+        compiler,
+        [isCpp ? '-std=c++20' : '-std=c17', '-O2', srcPath, '-o', binPath],
+        { cwd: tmpDir, timeoutMs: 8000 }
+      );
+      if (compile.enoent) {
+        return evaluateFallbackCode(langKey, sourceCode, stdin);
+      }
+      if (compile.code !== 0) {
+        return {
+          status: 'RUNTIME_ERROR',
+          stdout: compile.stdout,
+          stderr: compile.stderr || `${compiler} compilation failed.`,
+          exitCode: compile.code || 1,
+          timeMs: compile.timeMs,
+          memoryMb: 14.0,
+        };
+      }
+      const run = await spawnCollected(binPath, [], { cwd: tmpDir, stdin, timeoutMs: 5000 });
+      return {
+        status: run.code === 0 ? 'SUCCESS' : 'RUNTIME_ERROR',
+        stdout: run.stdout,
+        stderr: run.stderr,
+        exitCode: run.code,
+        timeMs: compile.timeMs + run.timeMs,
+        memoryMb: 14.0,
+      };
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  // 7. R execution (Rscript when available, deterministic R expression fallback when offline)
+  if (normLang === 'r' || normLang === '80') {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'codearena-r-'));
+    try {
+      const rPath = path.join(tmpDir, 'main.R');
+      await writeFile(rPath, sourceCode, 'utf8');
+      const run = await spawnCollected('Rscript', ['--vanilla', rPath], { cwd: tmpDir, stdin, timeoutMs: 5000 });
+      if (!run.enoent) {
+        return {
+          status: run.code === 0 ? 'SUCCESS' : 'RUNTIME_ERROR',
+          stdout: run.stdout,
+          stderr: run.stderr,
+          exitCode: run.code,
+          timeMs: run.timeMs,
+          memoryMb: 20.0,
+        };
+      }
+      return evaluateFallbackCode('r', sourceCode, stdin);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  // 8. Other languages fallback
   const langName = LANG_DISPLAY_NAMES[normLang] || LANG_DISPLAY_NAMES[JUDGE0_LANG_MAP[normLang]] || language;
   let simulatedOutput = `[UniSphere Sandbox Runner - ${langName}]\n`;
   if (stdin) {

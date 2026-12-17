@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   LayoutDashboard, Users, BookOpen, GraduationCap, Code2, 
   Video, Bot, GitBranch, FolderKanban, HelpCircle, CheckSquare, 
-  Settings, ChevronRight, Search, X, Calendar, LucideIcon, Monitor,
-  DollarSign, ShieldCheck, Globe, Award, Briefcase, TrendingUp
+  Settings, ChevronRight, ChevronDown, Search, X, Calendar, LucideIcon, Monitor,
+  DollarSign, ShieldCheck, Globe, Award, Briefcase, TrendingUp, Layers, FileCheck2, Clock,
+  FileText, ClipboardList
 } from 'lucide-react';
 import { useAuth, UserRole } from '../../context/AuthContext';
 import { ChanakyaLogo } from '../ui/ChanakyaLogo';
@@ -15,11 +16,28 @@ interface PortalSidebarProps {
   onCloseMobile?: () => void;
 }
 
-interface NavItem {
+interface NavLeafItem {
   key: string;
   label: string;
   icon: LucideIcon;
+  searchBreadcrumb?: string;
 }
+
+interface NavGroupItem {
+  key: string;
+  label: string;
+  icon: LucideIcon;
+  children: Array<{
+    key: string;
+    label: string;
+    icon: LucideIcon;
+    children: NavLeafItem[];
+  }>;
+}
+
+type NavItem = NavLeafItem | NavGroupItem;
+
+const isNavGroup = (item: NavItem): item is NavGroupItem => 'children' in item;
 
 export const PortalSidebar: React.FC<PortalSidebarProps> = ({
   isOpen,
@@ -29,6 +47,22 @@ export const PortalSidebar: React.FC<PortalSidebarProps> = ({
 }) => {
   const { user } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
+  const [lmsPortalOpen, setLmsPortalOpen] = useState(() => activeModule.startsWith('codearena'));
+  const [expandedSubGroups, setExpandedSubGroups] = useState<Record<string, boolean>>(() => ({
+    codearena_lab_station: activeModule === 'codearena' || activeModule === 'codearena:exam' || activeModule === 'codearena:time-analysis' || activeModule === 'codearena:practice',
+    course: activeModule.startsWith('codearena:course-'),
+  }));
+
+  useEffect(() => {
+    if (activeModule.startsWith('codearena')) {
+      setLmsPortalOpen(true);
+      if (activeModule.startsWith('codearena:course-')) {
+        setExpandedSubGroups((prev) => ({ ...prev, course: true }));
+      } else {
+        setExpandedSubGroups((prev) => ({ ...prev, codearena_lab_station: true }));
+      }
+    }
+  }, [activeModule]);
 
   const getNavItemsForRole = (role?: UserRole): NavItem[] => {
     switch (role) {
@@ -40,7 +74,32 @@ export const PortalSidebar: React.FC<PortalSidebarProps> = ({
           { key: 'academics',    label: 'Smart Attendance & QR',    icon: BookOpen },
           { key: 'exams',        label: 'Exams & Hall Ticket',      icon: GraduationCap },
           { key: 'finance',      label: 'Fee Clearance & Receipts', icon: DollarSign },
-          { key: 'codearena',    label: 'CodeArena Lab',            icon: Code2 },
+          {
+            key: 'lms_portal',
+            label: 'LMS Portal',
+            icon: Layers,
+            children: [
+              {
+                key: 'codearena_lab_station',
+                label: 'CodeArena Lab Station',
+                icon: Monitor,
+                children: [
+                  {
+                    key: 'codearena:exam',
+                    label: 'Exam',
+                    icon: FileCheck2,
+                    searchBreadcrumb: 'LMS Portal > CodeArena Lab Station > Exam',
+                  },
+                  {
+                    key: 'codearena:practice',
+                    label: 'Practice',
+                    icon: Code2,
+                    searchBreadcrumb: 'LMS Portal > CodeArena Lab Station > Practice',
+                  },
+                ],
+              },
+            ],
+          },
           { key: 'presentation', label: 'PresentAI Viva',           icon: Video },
           { key: 'unihub',       label: 'UniHub Repositories',      icon: GitBranch },
           { key: 'trackit',      label: 'Capstone TrackIt',         icon: FolderKanban },
@@ -52,18 +111,68 @@ export const PortalSidebar: React.FC<PortalSidebarProps> = ({
       // ── FACULTY ──────────────────────────────────────────────────────────
       case 'FACULTY':
         return [
-          { key: 'dashboard',       label: 'Dashboard Overview',       icon: LayoutDashboard },
+          { key: 'dashboard',       label: 'Dashboard Overview',        icon: LayoutDashboard },
           { key: 'faculty_dossier', label: 'Research Dossier & Profile',icon: Award },
-          { key: 'hrms',            label: 'HRMS & Attendance KPIs',   icon: Calendar },
-          { key: 'academics',       label: 'Smart Attendance QR',      icon: BookOpen },
-          { key: 'exams',           label: 'Exam Question Studio',     icon: GraduationCap },
-          { key: 'codearena',       label: 'CodeArena Lab Stations',   icon: Monitor },
-          { key: 'trackit',         label: 'Capstone Mentorship',      icon: FolderKanban },
-          { key: 'presentation',    label: 'PresentAI Viva',           icon: Video },
-          { key: 'approvals',       label: 'Approvals Queue',          icon: CheckSquare },
-          { key: 'bot',             label: 'Campus AI Oracle',         icon: Bot },
-          { key: 'help',            label: 'Help & Directory',         icon: HelpCircle },
-          { key: 'settings',        label: 'Settings & Security',      icon: Settings },
+          { key: 'hrms',            label: 'HRMS & Attendance KPIs',    icon: Calendar },
+          { key: 'academics',       label: 'Smart Attendance QR',       icon: BookOpen },
+          { key: 'exams',           label: 'Exam Question Studio',      icon: GraduationCap },
+          {
+            key: 'lms_portal',
+            label: 'LMS Portal',
+            icon: Layers,
+            children: [
+              {
+                key: 'codearena_lab_station',
+                label: 'CodeArena Lab Station',
+                icon: Monitor,
+                children: [
+                  {
+                    key: 'codearena:exam',
+                    label: 'Exam',
+                    icon: FileCheck2,
+                    searchBreadcrumb: 'LMS Portal > CodeArena Lab Station > Exam',
+                  },
+                  {
+                    key: 'codearena:time-analysis',
+                    label: 'Time Analysis',
+                    icon: Clock,
+                    searchBreadcrumb: 'LMS Portal > CodeArena Lab Station > Time Analysis',
+                  },
+                ],
+              },
+              {
+                key: 'course',
+                label: 'Course',
+                icon: BookOpen,
+                children: [
+                  {
+                    key: 'codearena:course-subjects',
+                    label: 'Subjects',
+                    icon: BookOpen,
+                    searchBreadcrumb: 'LMS Portal > Course > Subjects',
+                  },
+                  {
+                    key: 'codearena:course-notes',
+                    label: 'Notes',
+                    icon: FileText,
+                    searchBreadcrumb: 'LMS Portal > Course > Notes',
+                  },
+                  {
+                    key: 'codearena:course-assignments',
+                    label: 'Assignments',
+                    icon: ClipboardList,
+                    searchBreadcrumb: 'LMS Portal > Course > Assignments',
+                  },
+                ],
+              },
+            ],
+          },
+          { key: 'trackit',         label: 'Capstone Mentorship',       icon: FolderKanban },
+          { key: 'presentation',    label: 'PresentAI Viva',            icon: Video },
+          { key: 'approvals',       label: 'Approvals Queue',           icon: CheckSquare },
+          { key: 'bot',             label: 'Campus AI Oracle',          icon: Bot },
+          { key: 'help',            label: 'Help & Directory',          icon: HelpCircle },
+          { key: 'settings',        label: 'Settings & Security',       icon: Settings },
         ];
 
       // ── DEAN ─────────────────────────────────────────────────────────────
@@ -264,9 +373,24 @@ export const PortalSidebar: React.FC<PortalSidebarProps> = ({
   };
 
   const navItems = getNavItemsForRole(user?.role);
-  const filteredItems = navItems.filter(item =>
-    item.label.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
+  const matchesLeafSearch = (leaf: NavLeafItem, query: string) =>
+    leaf.label.toLowerCase().includes(query) ||
+    (leaf.searchBreadcrumb?.toLowerCase().includes(query) ?? false);
+
+  const filteredItems = navItems.filter((item) => {
+    if (!normalizedSearch) return true;
+    if (!isNavGroup(item)) {
+      return item.label.toLowerCase().includes(normalizedSearch);
+    }
+    if (item.label.toLowerCase().includes(normalizedSearch)) return true;
+    return item.children.some(
+      (subGroup) =>
+        subGroup.label.toLowerCase().includes(normalizedSearch) ||
+        subGroup.children.some((leaf) => matchesLeafSearch(leaf, normalizedSearch))
+    );
+  });
 
   return (
     <>
@@ -341,6 +465,150 @@ export const PortalSidebar: React.FC<PortalSidebarProps> = ({
           {/* Navigation */}
           <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden space-y-1 pr-1 overscroll-contain">
             {filteredItems.map((item) => {
+              if (isNavGroup(item)) {
+                const ParentIcon = item.icon;
+                const isGroupActive = activeModule.startsWith('codearena');
+                const isParentExpanded = normalizedSearch.length > 0 || lmsPortalOpen;
+
+                return (
+                  <div key={item.key} className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => setLmsPortalOpen((prev) => !prev)}
+                      aria-expanded={isParentExpanded}
+                      className={`w-full group flex items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition-all min-h-[36px] text-left overflow-hidden ${
+                        isGroupActive
+                          ? 'bg-amber-500/15 text-amber-300 border border-amber-400/35'
+                          : 'text-slate-300 hover:bg-white/10 hover:text-amber-300 active:bg-white/15'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1 mr-1">
+                        <ParentIcon
+                          size={15}
+                          className={`shrink-0 transition-colors ${
+                            isGroupActive ? 'text-amber-400' : 'text-amber-400/85 group-hover:text-amber-300'
+                          }`}
+                        />
+                        <span className="truncate block">{item.label}</span>
+                      </div>
+                      {isParentExpanded ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-amber-400 shrink-0 transition-transform duration-200" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-amber-300 shrink-0 transition-transform duration-200" />
+                      )}
+                    </button>
+
+                    <div
+                      className={`grid transition-all duration-200 ease-in-out ${
+                        isParentExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="ml-3 pl-2.5 border-l border-amber-400/25 space-y-1 py-0.5">
+                          {item.children.map((subGroup) => {
+                            const SubIcon = subGroup.icon;
+                            const isSubExpanded = normalizedSearch.length > 0 || Boolean(expandedSubGroups[subGroup.key]);
+                            const isSubActive = subGroup.children.some(
+                              (leaf) =>
+                                activeModule === leaf.key ||
+                                (activeModule === 'codearena' && leaf.key === (user?.role === 'STUDENT' ? 'codearena:practice' : 'codearena:time-analysis'))
+                            );
+                            const visibleLeaves = normalizedSearch
+                              ? subGroup.children.filter(
+                                  (leaf) =>
+                                    item.label.toLowerCase().includes(normalizedSearch) ||
+                                    subGroup.label.toLowerCase().includes(normalizedSearch) ||
+                                    matchesLeafSearch(leaf, normalizedSearch)
+                                )
+                              : subGroup.children;
+
+                            if (visibleLeaves.length === 0) return null;
+
+                            return (
+                              <div key={subGroup.key} className="space-y-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedSubGroups((prev) => ({
+                                      ...prev,
+                                      [subGroup.key]: !prev[subGroup.key],
+                                    }))
+                                  }
+                                  aria-expanded={isSubExpanded}
+                                  className={`w-full group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-all text-left ${
+                                    isSubActive
+                                      ? 'text-amber-200 bg-white/10'
+                                      : 'text-slate-300 hover:bg-white/10 hover:text-amber-300'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0 flex-1 mr-1">
+                                    <SubIcon size={13} className="shrink-0 text-amber-400/85" />
+                                    <span className="truncate block">{subGroup.label}</span>
+                                  </div>
+                                  {isSubExpanded ? (
+                                    <ChevronDown className="w-3 h-3 text-amber-400 shrink-0 transition-transform duration-200" />
+                                  ) : (
+                                    <ChevronRight className="w-3 h-3 text-slate-400 shrink-0 transition-transform duration-200" />
+                                  )}
+                                </button>
+
+                                <div
+                                  className={`grid transition-all duration-200 ease-in-out ${
+                                    isSubExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                                  }`}
+                                >
+                                  <div className="overflow-hidden">
+                                    <div className="ml-2.5 pl-2 border-l border-white/10 space-y-1 py-0.5">
+                                      {visibleLeaves.map((leaf) => {
+                                        const LeafIcon = leaf.icon;
+                                        const defaultRouteForBase =
+                                          user?.role === 'STUDENT' ? 'codearena:practice' : 'codearena:time-analysis';
+                                        const isLeafActive =
+                                          activeModule === leaf.key ||
+                                          (activeModule === 'codearena' && leaf.key === defaultRouteForBase);
+                                        return (
+                                          <button
+                                            key={leaf.key}
+                                            type="button"
+                                            onClick={() => {
+                                              onSelectModule(leaf.key);
+                                              if (onCloseMobile) onCloseMobile();
+                                            }}
+                                            title={leaf.searchBreadcrumb || leaf.label}
+                                            className={`w-full group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-all text-left ${
+                                              isLeafActive
+                                                ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-[#0a1e3b] shadow-md shadow-amber-500/20 border-l-4 border-amber-300'
+                                                : 'text-slate-300 hover:bg-white/10 hover:text-amber-300'
+                                            }`}
+                                          >
+                                            <div className="flex items-center gap-2 min-w-0 flex-1 mr-1">
+                                              <LeafIcon
+                                                size={13}
+                                                className={`shrink-0 ${
+                                                  isLeafActive ? 'text-[#0a1e3b]' : 'text-amber-400/80 group-hover:text-amber-300'
+                                                }`}
+                                              />
+                                              <span className="truncate block">
+                                                {normalizedSearch && leaf.searchBreadcrumb ? leaf.searchBreadcrumb : leaf.label}
+                                              </span>
+                                            </div>
+                                            {isLeafActive && <ChevronRight className="w-3 h-3 text-[#0a1e3b] shrink-0" />}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+
               const Icon = item.icon;
               const isActive = activeModule === item.key;
               return (

@@ -1,12 +1,26 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bot, X, Send, Sparkles, HelpCircle } from 'lucide-react';
 
-export const CampusBotDrawer: React.FC = () => {
+interface CampusBotDrawerProps {
+  disabled?: boolean;
+}
+
+export const CampusBotDrawer: React.FC<CampusBotDrawerProps> = ({ disabled = false }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant', text: string }[]>([
     { role: 'assistant', text: 'Hello! I am the Chanakya University Campus AI Assistant. How can I help you with classes, exam schedules, or portal services today?' }
   ]);
+
+  useEffect(() => {
+    if (disabled && isOpen) {
+      setIsOpen(false);
+    }
+  }, [disabled, isOpen]);
+
+  if (disabled) {
+    return null;
+  }
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();

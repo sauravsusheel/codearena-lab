@@ -22,7 +22,7 @@ const dockerEnabled = dockerRequested || (process.env.CODEARENA_DOCKER !== '0' &
 const serverEnv = {
   ...process.env,
   CODEARENA_PORT: String(backendPort),
-  CODEARENA_DOCKER: dockerEnabled ? '1' : '0',
+  CODEARENA_DOCKER: dockerEnabled ? '1' : (process.env.CODEARENA_DOCKER || 'auto'),
 };
 const viteEnv = {
   ...process.env,

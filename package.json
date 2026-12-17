@@ -34,11 +34,14 @@
     "test:codearena:all": "npm run test:codearena && npm run test:codearena:station && npm run test:codearena:gvisor && npm run test:codearena:redis && npm run test:codearena:lms && npm run test:codearena:sandbox && npm run test:codearena:security && npm run test:codearena:production"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
     "@types/qrcode": "^1.5.6",
     "clsx": "^2.1.1",
     "express": "^5.3.0",
     "ioredis": "^6.0.0",
     "lucide-react": "^0.344.0",
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^6.5.438",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "^18.2.0",
@@ -58,6 +61,7 @@
     "autoprefixer": "^10.4.19",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.1",
+    "tsx": "^4.23.15",
     "typescript": "^5.2.2",
     "vite": "^5.1.6"
   }

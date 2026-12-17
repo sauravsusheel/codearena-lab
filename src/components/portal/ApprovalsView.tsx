@@ -6,6 +6,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { CampusEventBus } from '../../core/resilience/EventBus';
 import { IsolatedStorage } from '../../core/resilience/IsolatedStorage';
+import { codeArenaApi } from '../../modules/team04_codearena/services/codeArenaApi';
 
 interface ApprovalItem {
   id: string;
@@ -99,6 +100,39 @@ export const ApprovalsView: React.FC = () => {
   useEffect(() => {
     approvalsStorage.setItem('items_queue', items);
   }, [items]);
+
+  // Sync live CodeArena revaluation requests from backend into Faculty Approvals Queue
+  useEffect(() => {
+    const canReview = ['FACULTY', 'LAB_INSTRUCTOR', 'COORDINATOR', 'SUPER_ADMIN'].includes(user?.role || '');
+    if (!canReview) return;
+
+    codeArenaApi
+      .smartProctorQueue()
+      .then((queue) => {
+        const disputes = Array.isArray(queue?.grade_disputes) ? queue.grade_disputes : [];
+        if (disputes.length === 0) return;
+
+        setItems((prev) => {
+          const existingIds = new Set(prev.map((i) => i.id));
+          const incoming: ApprovalItem[] = disputes
+            .filter((d: any) => !existingIds.has(`reval-${d.id}`))
+            .map((d: any) => ({
+              id: `reval-${d.id}`,
+              type: 'EXAM_MODERATION' as const,
+              applicantName: d.student_name || 'Student',
+              applicantRole: 'MCA Student',
+              applicantCode: d.usn || 'STUDENT',
+              title: `CodeArena Revaluation: ${d.course_code || 'LAB'} — ${d.assessment_title || 'Assessment'}`,
+              details: `Auto Marks: ${Number(d.final_marks ?? 0).toFixed(2)}. Dispute Note: ${d.student_dispute_note || ''}`,
+              submittedAt: d.updated_at || new Date().toISOString(),
+              status: 'PENDING' as const,
+              priority: 'HIGH' as const,
+            }));
+          return incoming.length > 0 ? [...incoming, ...prev] : prev;
+        });
+      })
+      .catch(() => {});
+  }, [user?.role]);
 
   const handleAction = (id: string, newStatus: 'APPROVED' | 'REJECTED') => {
     const updated = items.map(item => item.id === id ? { ...item, status: newStatus } : item);

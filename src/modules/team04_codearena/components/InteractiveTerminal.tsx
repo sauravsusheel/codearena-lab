@@ -20,6 +20,7 @@ interface InteractiveTerminalProps {
   onStopCode?: () => void;
   onClear: () => void;
   activeLanguage: string;
+  cwd?: string;
   executionMetrics?: {
     timeMs?: number;
     memoryMb?: number;
@@ -38,10 +39,13 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   onStopCode,
   onClear,
   activeLanguage,
+  cwd = '~/workspace',
   executionMetrics,
   embedded = false
 }) => {
   const [currentInput, setCurrentInput] = useState('');
+  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
+  const [historyIdx, setHistoryIdx] = useState<number>(-1);
   const [copied, setCopied] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -66,8 +70,27 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     if (e.key === 'Enter') {
       e.preventDefault();
       const val = currentInput;
+      if (val.trim() && !isWaitingForInput) {
+        setCmdHistory((prev) => [...prev.slice(-49), val.trim()]);
+      }
+      setHistoryIdx(-1);
       setCurrentInput('');
       onSendInput(val);
+    } else if (e.key === 'ArrowUp' && !isWaitingForInput && cmdHistory.length > 0) {
+      e.preventDefault();
+      const nextIdx = historyIdx === -1 ? cmdHistory.length - 1 : Math.max(0, historyIdx - 1);
+      setHistoryIdx(nextIdx);
+      setCurrentInput(cmdHistory[nextIdx] || '');
+    } else if (e.key === 'ArrowDown' && !isWaitingForInput && historyIdx !== -1) {
+      e.preventDefault();
+      if (historyIdx >= cmdHistory.length - 1) {
+        setHistoryIdx(-1);
+        setCurrentInput('');
+      } else {
+        const nextIdx = historyIdx + 1;
+        setHistoryIdx(nextIdx);
+        setCurrentInput(cmdHistory[nextIdx] || '');
+      }
     } else if (e.key === 'c' && e.ctrlKey) {
       // Ctrl+C to interrupt
       e.preventDefault();
@@ -217,10 +240,9 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       >
         {logs.length === 0 && !isRunning && (
           <div className="text-slate-500 text-[11px] space-y-1 py-1">
-            <div className="text-slate-400">=== Chanakya University Interactive Cloud Sandbox (Linux x86_64) ===</div>
-            <div>&bull; Type code in the editor above and click <span className="text-amber-400 font-bold">Run</span> or press <span className="text-slate-300 font-bold">Enter</span> below.</div>
-            <div>&bull; When your code prompts with <code className="text-emerald-400">input()</code> or <code className="text-emerald-400">Scanner</code>, type directly in this terminal!</div>
-            <div>&bull; Type <span className="text-sky-300">run</span>, <span className="text-sky-300">clear</span>, or <span className="text-sky-300">help</span> for interactive terminal commands.</div>
+            <div className="text-slate-400">=== CodeArena Interactive Sandbox Shell (bash &bull; {activeLanguage}) ===</div>
+            <div>&bull; Run active file with <span className="text-sky-300">python3 main.py</span>, <span className="text-sky-300">javac Main.java &amp;&amp; java Main</span>, <span className="text-sky-300">gcc main.c -o main &amp;&amp; ./main</span>, <span className="text-sky-300">g++ main.cpp -o main &amp;&amp; ./main</span>, or <span className="text-sky-300">node index.js</span>.</div>
+            <div>&bull; Shell utilities: <span className="text-emerald-300">ls</span>, <span className="text-emerald-300">ls -la</span>, <span className="text-emerald-300">pwd</span>, <span className="text-emerald-300">cat</span>, <span className="text-emerald-300">touch</span>, <span className="text-emerald-300">rm</span>, <span className="text-emerald-300">mkdir</span>, <span className="text-emerald-300">cd</span>, <span className="text-emerald-300">clear</span>, <span className="text-emerald-300">help</span>.</div>
           </div>
         )}
 
@@ -276,7 +298,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
             </span>
           ) : (
             <span className="text-emerald-400 font-bold shrink-0 select-none">
-              chanakya@sandbox:~$
+              student@codearena:{cwd}$
             </span>
           )}
 
@@ -291,7 +313,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                 ? (inputPromptText ? `Enter value for ${inputPromptText}...` : "Type input and press Enter...") 
                 : isRunning 
                   ? "Type input to send to stdin and press Enter..." 
-                  : "Type 'run', shell command, or press Enter..."
+                  : "Type shell command (ls, cat, python3 main.py, help)..."
             }
             className="flex-1 bg-transparent text-slate-100 font-mono text-xs focus:outline-none placeholder-slate-600 caret-amber-400"
           />

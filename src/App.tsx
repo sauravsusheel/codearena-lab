@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { CampusEventBus } from './core/resilience/EventBus';
 import LandingPage from './components/landing/LandingPage';
 import PortalHeader from './components/portal/PortalHeader';
 import PortalSidebar from './components/portal/PortalSidebar';
@@ -48,12 +49,34 @@ const AppContent: React.FC = () => {
   const { currentView, setCurrentView, isAuthenticated, user } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeModule, setActiveModule] = useState('dashboard');
+  const [chatbotLocked, setChatbotLocked] = useState(false);
+
+  const baseModule = activeModule.split(':')[0];
+
+  useEffect(() => {
+    const unsubscribe = CampusEventBus.subscribe('CODEARENA_CHATBOT_LOCK', 'app', (evt) => {
+      setChatbotLocked(Boolean(evt?.payload?.locked));
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (baseModule !== 'codearena') {
+      setChatbotLocked(false);
+    }
+  }, [baseModule]);
 
   const getModuleTitle = () => {
     switch (activeModule) {
       case 'hrms': return 'EduHRMS — Faculty Attendance, Workload & Dossiers';
       case 'academics': return 'Smart Attendance — QR Verification & Timetables';
       case 'exams': return 'ExamShield — Secure Examination & Proctoring Studio';
+      case 'codearena:exam': return 'LMS Portal — CodeArena Lab Station · Exam';
+      case 'codearena:time-analysis': return 'LMS Portal — CodeArena Lab Station · Time Analysis';
+      case 'codearena:practice': return 'LMS Portal — CodeArena Lab Station · Practice';
+      case 'codearena:course-subjects': return 'LMS Portal — Course · Subjects & Syllabus';
+      case 'codearena:course-notes': return 'LMS Portal — Course · Notes & Lab Manuals';
+      case 'codearena:course-assignments': return 'LMS Portal — Course · Class Assignments';
       case 'codearena': return 'CodeArena — Sandboxed IDE & Algorithmic Contests';
       case 'presentation': return 'PresentAI — Multi-Modal Viva & Presentation Studio';
       case 'bot': return 'Campus AI Oracle — Multi-Persona Intelligence Engine';
@@ -110,8 +133,8 @@ const AppContent: React.FC = () => {
         <main className="flex-1">
           {(() => {
             // Universal modules bypass the allowedModules check.
-            const isUniversal = UNIVERSAL_MODULES.has(activeModule);
-            const isAllowed = isUniversal || (user?.allowedModules ?? []).includes(activeModule);
+            const isUniversal = UNIVERSAL_MODULES.has(baseModule);
+            const isAllowed = isUniversal || (user?.allowedModules ?? []).includes(baseModule);
 
             if (!isAllowed) {
               return <AccessDeniedPanel moduleKey={activeModule} />;
@@ -119,13 +142,13 @@ const AppContent: React.FC = () => {
 
             return (
               <>
-                {activeModule === 'dashboard' && (
+                {baseModule === 'dashboard' && (
                   <DashboardOverview onNavigateModule={(mod) => setActiveModule(mod)} />
                 )}
-                {activeModule === 'hrms' && <HrmsModule />}
-                {activeModule === 'academics' && <AttendanceModule />}
-                {activeModule === 'exams' && <ExamsModule />}
-                {activeModule === 'codearena' && <CodeArenaModule />}
+                {baseModule === 'hrms' && <HrmsModule />}
+                {baseModule === 'academics' && <AttendanceModule />}
+                {baseModule === 'exams' && <ExamsModule />}
+                {baseModule === 'codearena' && <CodeArenaModule activeRoute={activeModule} />}
                 {activeModule === 'presentation' && <PresentationModule />}
                 {activeModule === 'bot' && <CampusBotModule />}
                 {activeModule === 'unihub' && <UniHubModule />}
@@ -145,8 +168,8 @@ const AppContent: React.FC = () => {
           })()}
         </main>
 
-        {/* Floating Quick Assistant Drawer */}
-        <CampusBotDrawer />
+        {/* Floating Quick Assistant Drawer (hidden during active CodeArena exam or IDE session) */}
+        <CampusBotDrawer disabled={chatbotLocked} />
       </div>
     </div>
   );

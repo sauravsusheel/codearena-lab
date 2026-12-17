@@ -2,16 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 export const SANDBOX_IMAGES = {
-  python: 'python:3.12-alpine', javascript: 'node:20-alpine', typescript: 'codearena/typescript:5.9',
-  cpp: 'gcc:13', c: 'gcc:13', java: 'eclipse-temurin:21-jdk', go: 'golang:1.22-alpine',
+  python: 'python:3.12-slim', javascript: 'node:20-alpine', typescript: 'codearena/typescript:5.9',
+  cpp: 'gcc:13', c: 'gcc:13', java: 'eclipse-temurin:21-jdk-alpine', go: 'golang:1.22-alpine',
   rust: 'rust:1.89-slim-bookworm', csharp: 'mcr.microsoft.com/dotnet/sdk:8.0-alpine', php: 'php:8.3-cli-alpine',
   ruby: 'ruby:3.3-alpine', kotlin: 'zenika/kotlin:2.0-jdk21', swift: 'swift:6.0-jammy', dart: 'dart:stable',
-  r: 'r-base:4.4-bookworm', bash: 'bash:5.2-alpine', lua: 'lua:5.4-alpine', sql: 'python:3.12-alpine',
-  html: 'python:3.12-alpine', css: 'python:3.12-alpine'
+  r: 'r-base:4.4.0', bash: 'bash:5.2-alpine', lua: 'lua:5.4-alpine', sql: 'python:3.12-slim',
+  html: 'python:3.12-slim', css: 'python:3.12-slim'
+};
+
+const ALTERNATE_IMAGES = {
+  'python:3.12-slim': ['python:3.12-alpine'],
+  'eclipse-temurin:21-jdk-alpine': ['eclipse-temurin:21-jdk'],
+  'r-base:4.4.0': ['r-base:4.4-bookworm'],
 };
 
 export const LANGUAGE_FILES = {
-  python:'main.py', javascript:'main.js', typescript:'main.ts', cpp:'main.cpp', c:'main.c', java:'Solution.java',
+  python:'main.py', javascript:'main.js', typescript:'main.ts', cpp:'main.cpp', c:'main.c', java:'Main.java',
   go:'main.go', rust:'main.rs', csharp:'Program.cs', php:'main.php', ruby:'main.rb', kotlin:'Main.kt', swift:'main.swift',
   dart:'main.dart', r:'main.R', bash:'main.sh', lua:'main.lua', sql:'main.sql', html:'index.html', css:'style.css'
 };
@@ -21,7 +27,7 @@ const compileRun = {
   typescript: 'tsc --target ES2022 --module commonjs --strict false --outDir /work/out /work/main.ts && node /work/out/main.js',
   cpp: 'mkdir -p /work/bin && g++ -std=c++20 -O2 -pipe /work/main.cpp -o /work/bin/main && /work/bin/main',
   c: 'mkdir -p /work/bin && gcc -std=c17 -O2 -pipe /work/main.c -o /work/bin/main && /work/bin/main',
-  java: 'javac /work/Solution.java && java -cp /work Solution',
+  java: 'javac /work/Main.java && java -cp /work Main',
   go: 'mkdir -p /work/bin && GOCACHE=/tmp/go-cache go build -o /work/bin/main /work/main.go && /work/bin/main',
   rust: 'mkdir -p /work/bin && rustc -O /work/main.rs -o /work/bin/main && /work/bin/main',
   csharp: 'mkdir -p /work/out && printf "%s\\n" "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup></Project>" > /work/CodeArena.csproj && dotnet build /work/CodeArena.csproj -c Release -o /work/out --nologo --ignore-failed-sources && dotnet /work/out/CodeArena.dll',
@@ -64,9 +70,30 @@ print('CSS validation passed' if s.strip() else 'CSS validation failed')
 raise SystemExit(0 if s.strip() else 1)`;
 }
 
-export function commandFor(language) {
+export function commandFor(language, source = '') {
   if (!SANDBOX_IMAGES[language] || !LANGUAGE_FILES[language]) throw new Error(`Unsupported language: ${language}`);
+  if (language === 'java' && source) {
+    const classMatch = String(source).match(/\bpublic\s+class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    const className = classMatch ? classMatch[1] : 'Main';
+    return {
+      image: SANDBOX_IMAGES.java,
+      file: `${className}.java`,
+      script: `javac /work/${className}.java && java -cp /work ${className}`,
+    };
+  }
   return { image: SANDBOX_IMAGES[language], file: LANGUAGE_FILES[language], script: compileRun[language] };
+}
+
+async function resolveDockerImage(primaryImage) {
+  const candidates = [primaryImage, ...(ALTERNATE_IMAGES[primaryImage] || [])];
+  for (const img of candidates) {
+    const inspect = await spawnProcess('docker', ['image', 'inspect', img], { timeoutMs: 3000, maxOutput: 2000 });
+    if (inspect.code === 0) return { image: img, error: null };
+  }
+  // Auto-pull primary image on first run if missing locally
+  const pull = await spawnProcess('docker', ['pull', primaryImage], { timeoutMs: 120000, maxOutput: 50000 });
+  if (pull.code === 0) return { image: primaryImage, error: null };
+  return { image: null, error: pull.stderr || pull.stdout || `Unable to pull sandbox image ${primaryImage}` };
 }
 
 function spawnProcess(cmd,args,{input='',timeoutMs=5000,maxOutput=1000000,onStart=()=>{},onStdout=()=>{},onStderr=()=>{}}={}) {
@@ -85,7 +112,12 @@ function spawnProcess(cmd,args,{input='',timeoutMs=5000,maxOutput=1000000,onStar
     p.stdout?.on('data',d=>take('out',d,onStdout)); p.stderr?.on('data',d=>take('err',d,onStderr));
     p.on('error',e=>{clearTimeout(timer);resolve({code:-1,stdout:out,stderr:e.message,timeMs:Date.now()-started,timedOut,outputLimit,processError:true})});
     p.on('close',code=>{clearTimeout(timer);resolve({code,stdout:out,stderr:err,timeMs:Date.now()-started,timedOut,outputLimit})});
-    if(input && p.stdin) { try { p.stdin.write(input); p.stdin.end(); } catch {} }
+    if (p.stdin) {
+      try {
+        if (input) p.stdin.write(input);
+        p.stdin.end();
+      } catch {}
+    }
   });
 }
 
@@ -98,9 +130,10 @@ async function dockerInspectState(name) {
   try{return JSON.parse(r.stdout.trim())}catch{return null}
 }
 
-export function buildSandboxArgs(language, limits = {}, runtime = '', name = `codearena-${randomUUID()}`) {
-  const spec = commandFor(language);
-  const cpu = String(Math.max(0.1, Number(limits.cpu || 1)));
+export function buildSandboxArgs(language, limits = {}, runtime = '', name = `codearena-${randomUUID()}`, imageOverride = '', source = '') {
+  const spec = commandFor(language, source);
+  const image = imageOverride || spec.image;
+  const cpu = String(Math.max(0.1, Number(limits.cpu || 0.5)));
   const mem = `${Math.max(16, Number(limits.memory || 256))}m`;
   const args = [
     'create', '--name', name, '--network', 'none', '--read-only',
@@ -112,11 +145,11 @@ export function buildSandboxArgs(language, limits = {}, runtime = '', name = `co
     '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=1777',
     '--tmpfs', '/work:rw,exec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=1777',
     '-w', '/work', '-e', 'HOME=/tmp', '-e', 'TMPDIR=/tmp',
-    spec.image, 'sh', '-lc', 'sleep 600'
+    image, 'sh', '-c', 'sleep 600'
   ];
   const targetRuntime = runtime || limits.runtime || process.env.CODEARENA_SANDBOX_RUNTIME || '';
   if (targetRuntime) {
-    const idx = args.indexOf(spec.image);
+    const idx = args.indexOf(image);
     args.splice(idx, 0, '--runtime', targetRuntime);
   }
   return args;
@@ -133,29 +166,33 @@ export async function isGVisorAvailable() {
   }
 }
 
-export async function runDocker(language, source, input='', limits={time:2000,memory:256}, options={}) {
-  const spec=commandFor(language);
+export async function runDocker(language, source, input='', limits={time:10000,memory:256,cpu:0.5}, options={}) {
+  const spec=commandFor(language, source);
+  const resolved = await resolveDockerImage(spec.image);
+  if (!resolved.image) {
+    return {status:'SANDBOX_ERROR',stdout:'',stderr:resolved.error||`Unable to find image ${spec.image}`,timeMs:0,memoryMb:0,oomKilled:false,image:spec.image};
+  }
   const id=randomUUID(), name=`codearena-${id}`;
-  const sourceFiles=new Map([[spec.file,source]]);
+  const sourceFiles=new Map([[spec.file,source], ['stdin.txt', String(input ?? '')]]);
   if(language==='sql') sourceFiles.set('sql_runner.py',sqlRunner());
   if(language==='html'||language==='css') sourceFiles.set('markup_validator.py',markupValidator());
   const extraFiles=[...sourceFiles.keys()];
   const stage=extraFiles.map(f=>`cp /tmp/${f} /work/${f}`).join(' && ');
-  const runtimeScript=`mkdir -p /work && ${stage} && ${spec.script}`;
+  const runtimeScript=`mkdir -p /work && ${stage} && (${spec.script}) < /work/stdin.txt`;
   const runtime = options.runtime || limits.runtime || process.env.CODEARENA_SANDBOX_RUNTIME || '';
-  const args = buildSandboxArgs(language, limits, runtime, name);
+  const args = buildSandboxArgs(language, limits, runtime, name, resolved.image, source);
   try {
     const created=await spawnProcess('docker',args,{timeoutMs:10000,maxOutput:20000});
-    if(created.code!==0) return {status:'SYSTEM_ERROR',stdout:'',stderr:created.stderr||created.stdout,timeMs:created.timeMs,memoryMb:0,oomKilled:false};
+    if(created.code!==0) return {status:'SYSTEM_ERROR',stdout:'',stderr:created.stderr||created.stdout,timeMs:created.timeMs,memoryMb:0,oomKilled:false,image:resolved.image};
     const started=await spawnProcess('docker',['start',name],{timeoutMs:10000,maxOutput:20000});
-    if(started.code!==0) return {status:'SYSTEM_ERROR',stdout:'',stderr:started.stderr||started.stdout,timeMs:started.timeMs,memoryMb:0,oomKilled:false};
+    if(started.code!==0) return {status:'SYSTEM_ERROR',stdout:'',stderr:started.stderr||started.stdout,timeMs:started.timeMs,memoryMb:0,oomKilled:false,image:resolved.image};
     for(const file of extraFiles) {
       const staged=await spawnProcess('docker',['exec','-i',name,'sh','-c',`cat > /tmp/${file}`],{input:sourceFiles.get(file),timeoutMs:10000,maxOutput:20000});
-      if(staged.code!==0) return {status:'SYSTEM_ERROR',stdout:'',stderr:staged.stderr||staged.stdout,timeMs:created.timeMs+staged.timeMs,memoryMb:0,oomKilled:false};
+      if(staged.code!==0) return {status:'SYSTEM_ERROR',stdout:'',stderr:staged.stderr||staged.stdout,timeMs:created.timeMs+staged.timeMs,memoryMb:0,oomKilled:false,image:resolved.image};
     }
     let peakMemoryMb=0; let sampling=true;
     const sampler=(async()=>{while(sampling){peakMemoryMb=Math.max(peakMemoryMb,await dockerMemoryMb(name));await new Promise(r=>setTimeout(r,100));}})();
-    const r=await spawnProcess('docker',['exec','-i',name,'sh','-lc',runtimeScript],{input,timeoutMs:Number(limits.time||2000)+5000,maxOutput:Number(limits.maxOutput||1000000)});
+    const r=await spawnProcess('docker',['exec','-i',name,'sh','-c',runtimeScript],{input:'',timeoutMs:Number(limits.time||10000),maxOutput:Number(limits.maxOutput||1000000)});
     sampling=false; await sampler.catch(()=>{});
     if(r.timedOut) await spawnProcess('docker',['kill',name],{timeoutMs:2000,maxOutput:1000});
     const state=await dockerInspectState(name);
@@ -168,9 +205,9 @@ export async function runDocker(language, source, input='', limits={time:2000,me
     else if(r.processError) status='SYSTEM_ERROR';
     else if(['typescript','csharp','rust','cpp','c','go','java','kotlin','swift'].includes(language)) status=(r.stderr||'').match(/error:|error CS|compilation failed|could not find|unresolved reference/i)?'COMPILATION_ERROR':'RUNTIME_ERROR';
     else status='RUNTIME_ERROR';
-    return {status,stdout:r.stdout,stderr:r.stderr,timeMs:r.timeMs,memoryMb:Math.round(peakMemoryMb || Number(options.peakMemoryMb||0)),oomKilled:oom};
+    return {status,stdout:r.stdout,stderr:r.stderr,exitCode:r.code??(status==='SUCCESS'?0:1),timeMs:r.timeMs,memoryMb:Math.round(peakMemoryMb || Number(options.peakMemoryMb||0)),oomKilled:oom,executionMode:'docker',image:resolved.image};
   } catch(e) {
-    return {status:'SYSTEM_ERROR',stdout:'',stderr:e.message||'Sandbox unavailable',timeMs:0,memoryMb:0,oomKilled:false};
+    return {status:'SYSTEM_ERROR',stdout:'',stderr:e.message||'Sandbox unavailable',timeMs:0,memoryMb:0,oomKilled:false,image:resolved.image};
   } finally {
     await spawnProcess('docker',['rm','-f',name],{timeoutMs:3000,maxOutput:2000}).catch(()=>{});
   }
@@ -178,7 +215,9 @@ export async function runDocker(language, source, input='', limits={time:2000,me
 
 
 export async function startDockerInteractive(language, source, options = {}) {
-  const spec = commandFor(language);
+  const spec = commandFor(language, source);
+  const resolved = await resolveDockerImage(spec.image);
+  if (!resolved.image) throw new Error(resolved.error || `Sandbox image ${spec.image} unavailable`);
   const id = randomUUID();
   const name = `codearena-interactive-${id}`;
   const sourceFiles = new Map([[spec.file, source]]);
@@ -187,10 +226,10 @@ export async function startDockerInteractive(language, source, options = {}) {
   const extraFiles = [...sourceFiles.keys()];
   const stage = extraFiles.map(f => `cp /tmp/${f} /work/${f}`).join(' && ');
   const runtimeScript = `mkdir -p /work && ${stage} && ${spec.script}`;
-  const memory = Math.max(16, Number(options.memory || 512));
-  const cpu = Math.max(0.1, Number(options.cpu || 1));
+  const memory = Math.max(16, Number(options.memory || 256));
+  const cpu = Math.max(0.1, Number(options.cpu || 0.5));
   const runtime = options.runtime || process.env.CODEARENA_SANDBOX_RUNTIME || '';
-  const args = buildSandboxArgs(language, { cpu, memory }, runtime, name);
+  const args = buildSandboxArgs(language, { cpu, memory }, runtime, name, resolved.image, source);
 
   const cleanup = async () => {
     await spawnProcess('docker', ['rm', '-f', name], { timeoutMs: 3000, maxOutput: 2000 }).catch(() => {});
@@ -210,7 +249,7 @@ export async function startDockerInteractive(language, source, options = {}) {
       if (staged.code !== 0) throw new Error(staged.stderr || staged.stdout || `Failed to stage ${file}`);
     }
 
-    const child = spawn('docker', ['exec', '-i', name, 'sh', '-lc', runtimeScript], {
+    const child = spawn('docker', ['exec', '-i', name, 'sh', '-c', runtimeScript], {
       stdio: ['pipe', 'pipe', 'pipe']
     });
     const timeout = setTimeout(() => {

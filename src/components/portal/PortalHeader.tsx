@@ -1,14 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Menu, Bell, LogOut, Globe, ChevronDown, ShieldCheck, 
-  Activity, AlertTriangle, CheckCircle2, MoreVertical,
-  HelpCircle, Settings, CheckSquare, Shield, ExternalLink,
-  BookOpen, Lock, Sparkles, QrCode
+  MoreVertical, HelpCircle, Settings, CheckSquare, Shield, Lock, CheckCheck, Trash2
 } from 'lucide-react';
 import { useAuth, UserRole } from '../../context/AuthContext';
-import { ModuleHealthRegistry, ModuleHealthEntry } from '../../core/resilience/ModuleHealthRegistry';
 import { ChanakyaLogo } from '../ui/ChanakyaLogo';
-import { QRScannerValidatorModal } from '../common/QRScannerValidatorModal';
+import {
+  AppNotification,
+  clearNotificationsForRole,
+  formatRelativeTime,
+  markAllNotificationsRead,
+  markNotificationRead,
+  subscribeNotifications,
+} from '../../services/notificationStore';
 
 interface PortalHeaderProps {
   onToggleSidebar: () => void;
@@ -27,21 +31,30 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
 }) => {
   const { user, switchRole, logout } = useAuth();
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
-  const [healthMenuOpen, setHealthMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
-  const [qrValidatorOpen, setQrValidatorOpen] = useState(false);
-  const [healthMap, setHealthMap] = useState<Record<string, ModuleHealthEntry>>(ModuleHealthRegistry.getSnapshot());
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [, setTimeTick] = useState(0);
 
   const headerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const unsubscribe = subscribeNotifications(user?.role, user?.id, setNotifications);
+    const ticker = window.setInterval(() => setTimeTick((t) => t + 1), 15000);
+    return () => {
+      unsubscribe();
+      window.clearInterval(ticker);
+    };
+  }, [user?.role, user?.id]);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
   // Close menus when clicking outside
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
         setRoleMenuOpen(false);
-        setHealthMenuOpen(false);
         setMoreMenuOpen(false);
         setProfileMenuOpen(false);
         setNotifMenuOpen(false);
@@ -49,13 +62,6 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
     };
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
-
-  useEffect(() => {
-    const unsubscribe = ModuleHealthRegistry.subscribe((updated) => {
-      setHealthMap(updated);
-    });
-    return unsubscribe;
   }, []);
 
   const rolesList: { role: UserRole; label: string; name: string }[] = [
@@ -78,13 +84,8 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
     { role: 'STAFF',                 label: 'Administrative Staff',          name: 'Mahesh Gowda' },
   ];
 
-  const modulesList = Object.values(healthMap);
-  const healthyCount = modulesList.filter(m => m.status === 'HEALTHY').length;
-  const isAllHealthy = healthyCount === modulesList.length;
-
   const closeAllMenus = () => {
     setRoleMenuOpen(false);
-    setHealthMenuOpen(false);
     setMoreMenuOpen(false);
     setProfileMenuOpen(false);
     setNotifMenuOpen(false);
@@ -247,81 +248,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
             )}
           </div>
 
-          {/* 2. System Resilience Telemetry (Compact Status Pill) */}
-          <div className="relative hidden md:block">
-            <button
-              onClick={() => {
-                const next = !healthMenuOpen;
-                closeAllMenus();
-                setHealthMenuOpen(next);
-              }}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition shadow-sm ${
-                isAllHealthy
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                  : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100 animate-pulse'
-              }`}
-              title="System Resilience Telemetry — Fault Isolation Status"
-            >
-              <span className={`w-2 h-2 rounded-full ${isAllHealthy ? 'bg-emerald-500' : 'bg-rose-500 animate-ping'}`} />
-              <span className="font-mono text-[11px]">{healthyCount}/8 Active</span>
-              <ChevronDown size={11} className="opacity-60" />
-            </button>
-
-            {healthMenuOpen && (
-              <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-amber-900/15 p-4 z-50 text-xs animate-fadeIn space-y-2">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <div>
-                    <div className="font-serif font-bold text-slate-900">System Resilience Telemetry</div>
-                    <div className="text-[10px] text-slate-500">Zero-Cascading Fault Isolation Monitor</div>
-                  </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
-                    Monorepo
-                  </span>
-                </div>
-
-                <div className="max-h-60 overflow-y-auto space-y-1.5 divide-y divide-slate-50">
-                  {modulesList.map((m) => (
-                    <div key={m.id} className="pt-1.5 flex items-center justify-between text-[11px]">
-                      <div>
-                        <div className="font-bold text-slate-800">{m.name}</div>
-                        <div className="text-[10px] text-slate-400">{m.team}</div>
-                      </div>
-                      <div>
-                        {m.status === 'HEALTHY' ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 font-bold text-[10px]">
-                            <CheckCircle2 size={12} /> Healthy
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-rose-600 font-bold bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 text-[10px]">
-                            <AlertTriangle size={11} /> Isolated
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="pt-2 border-t border-slate-100 text-[10px] text-slate-500 italic">
-                  Complete fault isolation: single module failure does not compromise university operations.
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Quick QR Validator & Scanner Launcher */}
-          <button
-            onClick={() => {
-              closeAllMenus();
-              setQrValidatorOpen(true);
-            }}
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-[#0a1e3b] transition shadow-2xs"
-            title="Scan, Decode & Cryptographically Validate any University QR Token"
-          >
-            <QrCode size={13} className="text-amber-600" />
-            <span>Verify QR</span>
-          </button>
-
-          {/* 3. Notifications Bell */}
+          {/* 2. Notifications Bell */}
           <div className="relative">
             <button 
               onClick={() => {
@@ -331,32 +258,97 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
               }}
               className="text-slate-600 hover:text-amber-800 p-2 rounded-xl hover:bg-amber-50 transition relative"
               title="Campus Notifications"
+              aria-label={`Notifications (${unreadCount} unread)`}
             >
               <Bell size={17} />
-              <span className="w-2 h-2 rounded-full bg-amber-500 absolute top-1.5 right-1.5" />
+              {unreadCount > 0 && (
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[9px] font-extrabold flex items-center justify-center absolute -top-0.5 -right-0.5 shadow-sm">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
             </button>
 
             {notifMenuOpen && (
-              <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-2xl border border-amber-900/15 p-3 z-50 text-xs animate-fadeIn space-y-2">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <span className="font-bold text-slate-900">Notifications</span>
-                  <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full">
-                    3 New
-                  </span>
+              <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-amber-900/15 p-3 z-50 text-xs animate-fadeIn space-y-2">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2 gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-900">Notifications</span>
+                    {unreadCount > 0 && (
+                      <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full">
+                        {unreadCount} New
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void markAllNotificationsRead(user?.role)}
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 hover:text-amber-800 px-1.5 py-0.5 rounded hover:bg-amber-50 transition"
+                        title="Mark all notifications as read"
+                      >
+                        <CheckCheck size={12} />
+                        Mark all read
+                      </button>
+                    )}
+                    {notifications.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void clearNotificationsForRole(user?.role)}
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 hover:text-rose-600 px-1.5 py-0.5 rounded hover:bg-rose-50 transition"
+                        title="Clear notifications"
+                      >
+                        <Trash2 size={11} />
+                        Clear
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="space-y-2 max-h-56 overflow-y-auto">
-                  <div className="p-2 rounded-lg bg-amber-50/60 border border-amber-200/50">
-                    <p className="font-bold text-[11px] text-amber-950">CodeArena Lab Stations Online</p>
-                    <p className="text-[10px] text-slate-600">8 stations reporting live telemetry for Python &amp; Java curriculum.</p>
-                  </div>
-                  <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
-                    <p className="font-bold text-[11px] text-slate-800">Biometric Sync Complete</p>
-                    <p className="text-[10px] text-slate-500">EduHRMS verified 4 faculty punch events for today.</p>
-                  </div>
-                  <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
-                    <p className="font-bold text-[11px] text-slate-800">DPDP Compliance Verified</p>
-                    <p className="text-[10px] text-slate-500">Digital Personal Data Protection audit passed 10/10.</p>
-                  </div>
+                <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+                  {notifications.length === 0 ? (
+                    <div className="py-6 text-center text-slate-400">
+                      <p className="font-semibold text-[11px] text-slate-500">All caught up</p>
+                      <p className="text-[10px] mt-0.5">Real-time lab, exam, and course alerts appear here.</p>
+                    </div>
+                  ) : (
+                    notifications.map((n) => {
+                      const tone =
+                        n.severity === 'ERROR'
+                          ? 'bg-rose-50/70 border-rose-200/70 text-rose-950'
+                          : n.severity === 'WARNING'
+                          ? 'bg-amber-50/70 border-amber-200/60 text-amber-950'
+                          : n.severity === 'SUCCESS'
+                          ? 'bg-emerald-50/70 border-emerald-200/60 text-emerald-950'
+                          : 'bg-slate-50 border-slate-200/70 text-slate-800';
+                      return (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            void markNotificationRead(n.id);
+                            setNotifMenuOpen(false);
+                            if (n.targetRoute && onNavigateModule) {
+                              onNavigateModule(n.targetRoute);
+                            }
+                          }}
+                          className={`w-full text-left p-2 rounded-lg border transition hover:brightness-95 ${tone} ${
+                            n.read ? 'opacity-70' : 'ring-1 ring-amber-400/30'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-bold text-[11px] leading-snug flex items-center gap-1.5">
+                              {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />}
+                              <span>{n.title}</span>
+                            </p>
+                            <span className="text-[9px] text-slate-400 whitespace-nowrap shrink-0">
+                              {formatRelativeTime(n.createdAt)}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-600 mt-0.5 leading-relaxed">{n.message}</p>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             )}
@@ -557,12 +549,6 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Global Real QR Scanner & Cryptographic Validator Modal */}
-      <QRScannerValidatorModal 
-        isOpen={qrValidatorOpen} 
-        onClose={() => setQrValidatorOpen(false)} 
-      />
     </header>
   );
 };

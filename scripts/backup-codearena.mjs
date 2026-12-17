@@ -21,14 +21,14 @@ if(process.env.DATABASE_URL){
 const st=await stat(target);size=st.size;
 const crypto=await import('node:fs');
 const data=await crypto.promises.readFile(target);checksum=createHash('sha256').update(data).digest('hex');
-try{db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?)').run(randomUUID(),kind,target,size,checksum,new Date().toISOString(),'COMPLETED');}catch{}
+try{await db.prepare('INSERT INTO backups VALUES(?,?,?,?,?,?,?)').run(randomUUID(),kind,target,size,checksum,new Date().toISOString(),'COMPLETED');}catch{}
 if (process.env.CODEARENA_BACKUP_S3_URI) {
   const uri = String(process.env.CODEARENA_BACKUP_S3_URI).replace(/\/$/, '');
   const { spawnSync } = await import('node:child_process');
   const dest = `${uri}/${path.basename(target)}`;
   const upload = spawnSync('aws', ['s3','cp',target,dest,'--only-show-errors'], { encoding: 'utf8' });
   if (upload.status !== 0) throw new Error((upload.stderr || upload.stdout || 'S3 backup upload failed').trim());
-  try { db.prepare('UPDATE backups SET location=? WHERE checksum=?').run(dest,checksum); } catch {}
+  try { await db.prepare('UPDATE backups SET location=? WHERE checksum=?').run(dest,checksum); } catch {}
   console.log(JSON.stringify({ok:true,kind,target,size,sha256:checksum,s3:dest}));
 } else {
   console.log(JSON.stringify({ok:true,kind,target,size,sha256:checksum}));
