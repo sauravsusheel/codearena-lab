@@ -1,6 +1,6 @@
 import { CurriculumSubject, CodeProblem, SupportedLanguage, StudentCodingStation, StudentLabTimeRecord, TestCaseResult, PracticeModeSessionLog } from '../types/codearena.types';
 
-const API = (import.meta as any).env?.VITE_CODEARENA_API_URL || '/api-proxy';
+const API = String((import.meta as any).env?.VITE_CODEARENA_API_URL || '/api-proxy').replace(/\/+$/, '');
 const TOKEN_KEY = 'codearena_access_token';
 
 const toNumber = (value: unknown, fallback = 0): number => {
@@ -60,6 +60,20 @@ const normalizeTimeRecord = (row: any = {}): StudentLabTimeRecord => {
 };
 
 export const CODEARENA_API_BASE = API;
+
+export function getCodeArenaWsUrl(pathWithQuery: string): string {
+  const cleanPath = pathWithQuery.startsWith('/') ? pathWithQuery : `/${pathWithQuery}`;
+  if (/^https?:\/\//i.test(API)) {
+    const parsed = new URL(API);
+    const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${wsProto}//${parsed.host}${cleanPath}`;
+  }
+  if (typeof window !== 'undefined') {
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${wsProto}//${window.location.host}${cleanPath}`;
+  }
+  return `ws://127.0.0.1:8787${cleanPath}`;
+}
 
 export function getCodeArenaAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const user = (() => { try { return JSON.parse(localStorage.getItem('unisphere_user_profile') || '{}'); } catch { return {}; } })();

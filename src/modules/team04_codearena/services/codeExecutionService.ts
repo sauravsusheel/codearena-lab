@@ -1,7 +1,5 @@
-import { getCodeArenaAuthHeaders } from './codeArenaApi';
+import { CODEARENA_API_BASE as CODEARENA_API, getCodeArenaAuthHeaders } from './codeArenaApi';
 import { evaluateFallbackCode } from './fallbackEvaluator.mjs';
-
-const CODEARENA_API = (import.meta as any).env?.VITE_CODEARENA_API_URL || '/api-proxy';
 
 export type ExecutionMode = 'docker' | 'native' | 'fallback' | 'sandbox-iframe';
 

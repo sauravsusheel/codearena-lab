@@ -1,4 +1,4 @@
-import { codeArenaApi } from '../modules/team04_codearena/services/codeArenaApi';
+import { codeArenaApi, getCodeArenaWsUrl } from '../modules/team04_codearena/services/codeArenaApi';
 
 export type NotificationSeverity = 'INFO' | 'SUCCESS' | 'WARNING' | 'ERROR';
 export type NotificationRoleScope = 'FACULTY' | 'STUDENT' | 'ALL';
@@ -237,9 +237,10 @@ export function subscribeNotifications(
         localStorage.getItem('codearena_access_token') ||
         localStorage.getItem('unisphere_access_token') ||
         '';
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const scope = resolveRoleScope(role);
-      const url = `${proto}//${window.location.host}/ws/telemetry?role=${encodeURIComponent(scope.toLowerCase())}&userId=${encodeURIComponent(userId || '')}&token=${encodeURIComponent(token)}`;
+      const url = getCodeArenaWsUrl(
+        `/ws/telemetry?role=${encodeURIComponent(scope.toLowerCase())}&userId=${encodeURIComponent(userId || '')}&token=${encodeURIComponent(token)}`
+      );
       ws = new WebSocket(url);
       ws.onmessage = (event) => {
         try {

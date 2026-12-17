@@ -4,7 +4,7 @@ import {
   TrendingUp, Laptop, RefreshCw, Shield, ChevronRight, ChevronDown, UserCheck, Code2
 } from 'lucide-react';
 import { judgeService } from '../services/judgeService';
-import { codeArenaApi, normalizeStation } from '../services/codeArenaApi';
+import { codeArenaApi, getCodeArenaWsUrl, normalizeStation } from '../services/codeArenaApi';
 import { practiceLogsService } from '../services/practiceLogsService';
 import { CurriculumSubject, PracticeModeSessionLog, StudentCodingStation } from '../types/codearena.types';
 import { ActiveStationModal } from './ActiveStationModal';
@@ -148,10 +148,12 @@ export const TimeAnalysisView: React.FC = () => {
 
     const connect = () => {
       try {
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const host = window.location.host;
-        const token = localStorage.getItem('codearena_auth_token') || '';
-        const wsUrl = `${protocol}//${host}/ws/telemetry?role=faculty&token=${encodeURIComponent(token)}`;
+        const token =
+          localStorage.getItem('codearena_access_token') ||
+          localStorage.getItem('codearena_auth_token') ||
+          localStorage.getItem('unisphere_access_token') ||
+          '';
+        const wsUrl = getCodeArenaWsUrl(`/ws/telemetry?role=faculty&token=${encodeURIComponent(token)}`);
         ws = new WebSocket(wsUrl);
 
         ws.onopen = () => {

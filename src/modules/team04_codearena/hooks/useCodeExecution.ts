@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { SUPPORTED_LANGUAGES, LanguageDefinition } from '../config/languages.config';
+import { CODEARENA_API_BASE } from '../services/codeArenaApi';
 
 export interface TerminalOutputChunk {
   text: string;
@@ -44,7 +45,7 @@ export function useCodeExecution() {
 
     try {
       // 1. Submit Code to Node.js Gateway
-      const res = await fetch('/api-proxy/api/execute', {
+      const res = await fetch(`${CODEARENA_API_BASE}/api/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -77,7 +78,7 @@ export function useCodeExecution() {
         await new Promise((resolve) => setTimeout(resolve, delay));
         delay = Math.min(1200, delay * 1.2); // Exponential backoff
 
-        const pollRes = await fetch(`/api-proxy/api/execute/${token}`, {
+        const pollRes = await fetch(`${CODEARENA_API_BASE}/api/execute/${token}`, {
           signal: abortControllerRef.current?.signal
         });
 
